@@ -516,8 +516,10 @@ body.dark-mode .chat-container h3 {
 }
 
 .reaction-bar {
+    position: relative;
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 8px;
 }
 
@@ -633,6 +635,158 @@ body.dark-mode .chat-container h3 {
     100% {
         transform: translate(var(--drift, 0px), calc(-1 * var(--rise, 220px))) scale(0.95);
         opacity: 0;
+    }
+}
+
+/* "..." button and the wider picker it opens */
+.reaction-btn.reaction-more {
+    font-family: sans-serif;
+    font-weight: 700;
+}
+
+.reaction-btn.active {
+    background-color: var(--primary-color);
+    color: #000;
+}
+
+.reaction-picker {
+    position: absolute;
+    bottom: calc(100% + 10px);
+    left: 0;
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 6px;
+    padding: 10px;
+    background-color: var(--card-bg);
+    border: 3px solid var(--border-color);
+    box-shadow: 4px 4px 0 var(--shadow-color);
+    z-index: 40;
+    max-width: calc(100vw - 80px);
+}
+
+#fsReactionBar .reaction-picker {
+    background: #111;
+    border-color: rgba(255, 255, 255, 0.35);
+    box-shadow: none;
+}
+
+#fsReactionBar .reaction-btn.active {
+    background: var(--primary-color);
+    color: #000;
+    border-color: var(--primary-color);
+}
+
+#fsReactionBar .reaction-picker .reaction-btn {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 6px;
+    box-shadow: none;
+}
+
+/* Chat voice mute: in the toolbar and in fullscreen */
+#muteBtn.muted {
+    background-color: var(--primary-color);
+    color: #000;
+}
+
+#fsMuteBtn {
+    position: absolute;
+    top: 20px;
+    right: 20px;
+    background: rgba(0, 0, 0, 0.6);
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    padding: 8px 12px;
+    cursor: pointer;
+    font-size: 1rem;
+    line-height: 1;
+    font-family: sans-serif;
+    box-shadow: none;
+    z-index: 20;
+}
+
+#fsMuteBtn:hover {
+    background: rgba(0, 0, 0, 0.9);
+}
+
+#fsMuteBtn:active {
+    transform: none;
+    box-shadow: none;
+}
+
+#fsMuteBtn[aria-pressed="true"] {
+    background: rgba(255, 107, 107, 0.85);
+}
+
+#videoWrapper:not(:fullscreen) #fsMuteBtn {
+    display: none !important;
+}
+
+/* Fullscreen placement: the reaction row sits above the video's own control
+   bar, so the row, the controls and the fast reply never overlap. */
+#videoWrapper:fullscreen #fsReactionBar {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 64px);
+    left: 16px;
+    right: auto;
+    max-width: calc(100% - 32px);
+    flex-wrap: wrap;
+}
+
+@media (max-width: 640px), (max-height: 500px) {
+    /* Phone fullscreen (portrait or landscape): the row gets its own line and the
+       fast reply moves above it, so both clear the native controls and each other. */
+    #videoWrapper:fullscreen #fsReactionBar {
+        left: 10px;
+        right: 10px;
+        width: fit-content;
+        margin-left: auto;
+        margin-right: auto;
+        max-width: none;
+        justify-content: center;
+        gap: 4px;
+        padding: 6px;
+        bottom: calc(env(safe-area-inset-bottom, 0px) + 66px);
+    }
+
+    /* The wider picker opens as a tray above the fast reply, never on top of it */
+    #videoWrapper:fullscreen #fsReactionBar .reaction-picker {
+        position: fixed;
+        left: 50%;
+        right: auto;
+        transform: translateX(-50%);
+        bottom: 186px;
+        width: min(calc(100vw - 20px), 420px);
+        max-width: none;
+    }
+
+    #reactionBar .reaction-btn,
+    #videoWrapper:fullscreen #fsReactionBar .reaction-btn {
+        font-size: 1.05rem;
+        padding: 4px 5px;
+        min-width: 30px;
+    }
+
+    #videoWrapper #fastReplyContainer {
+        left: 10px;
+        right: 10px;
+        padding: 6px;
+        bottom: calc(env(safe-area-inset-bottom, 0px) + 120px);
+    }
+
+    #videoWrapper #fsChatInput {
+        width: auto;
+        flex: 1;
+        min-width: 0;
+    }
+
+    #videoWrapper:fullscreen #chatOverlay {
+        bottom: 186px;
+        left: 12px;
+        max-width: 72%;
+        font-size: 0.95rem;
     }
 }
 

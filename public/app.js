@@ -356,21 +356,80 @@ exitFsBtn.addEventListener('click', () => {
 
 
 // --- Live Reactions ---
-const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏'];
+// The row shows these six; the "..." button opens the rest of the list.
+// Must match REACTIONS in server.js
+const REACTIONS_MAIN = ['♥️', '😭', '😂', '🥵', '🥶', '🌚'];
+const REACTIONS_ALL = REACTIONS_MAIN.concat(['😮', '😢', '🔥', '👏', '🎉', '💀', '😍', '🥳', '🤯', '😴', '👍', '💔']);
+
+function makeReactionButton(emoji, extraClass) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'reaction-btn' + (extraClass ? ' ' + extraClass : '');
+    btn.textContent = emoji;
+    btn.title = 'React ' + emoji;
+    btn.setAttribute('aria-label', 'React with ' + emoji);
+    return btn;
+}
 
 function buildReactionBar(container) {
     if (!container) return;
-    REACTIONS.forEach((emoji) => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'reaction-btn';
-        btn.textContent = emoji;
-        btn.title = 'React ' + emoji;
-        btn.setAttribute('aria-label', 'React with ' + emoji);
+
+    REACTIONS_MAIN.forEach((emoji) => {
+        const btn = makeReactionButton(emoji);
         btn.addEventListener('click', () => sendReaction(emoji));
         container.appendChild(btn);
     });
+
+    // The wider picker, opened by the "..." button
+    const picker = document.createElement('div');
+    picker.className = 'reaction-picker hidden';
+    picker.setAttribute('role', 'group');
+    picker.setAttribute('aria-label', 'All reactions');
+    REACTIONS_ALL.forEach((emoji) => {
+        const btn = makeReactionButton(emoji);
+        btn.addEventListener('click', () => {
+            closeAllPickers();
+            sendReaction(emoji);
+        });
+        picker.appendChild(btn);
+    });
+
+    const moreBtn = document.createElement('button');
+    moreBtn.type = 'button';
+    moreBtn.className = 'reaction-btn reaction-more';
+    moreBtn.textContent = '⋯';
+    moreBtn.title = 'More reactions';
+    moreBtn.setAttribute('aria-label', 'More reactions');
+    moreBtn.setAttribute('aria-expanded', 'false');
+    moreBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const willOpen = picker.classList.contains('hidden');
+        closeAllPickers();
+        if (willOpen) {
+            picker.classList.remove('hidden');
+            moreBtn.classList.add('active');
+            moreBtn.setAttribute('aria-expanded', 'true');
+        }
+    });
+
+    container.appendChild(moreBtn);
+    container.appendChild(picker);
 }
+
+function closeAllPickers() {
+    document.querySelectorAll('.reaction-picker').forEach((p) => p.classList.add('hidden'));
+    document.querySelectorAll('.reaction-more').forEach((b) => {
+        b.classList.remove('active');
+        b.setAttribute('aria-expanded', 'false');
+    });
+}
+
+document.addEventListener('click', (e) => {
+    if (!e.target.closest('.reaction-bar')) closeAllPickers();
+});
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeAllPickers();
+});
 
 function sendReaction(emoji) {
     if (!currentRoomId) return;
@@ -457,6 +516,7 @@ if (supportsSpeech()) {
 }
 
 function enqueueSpeech(sender, text) {
+    if (speechMuted) return;
     if (!supportsSpeech() || !text) return;
     speechQueue.push({ sender, text });
     if (!speechBusy) speakNext();
@@ -513,6 +573,51 @@ function speakNext() {
         done();
     }
 }
+
+
+// --- Chat speech mute ---
+// Per viewer: muting only silences this browser, and the choice survives a reload.
+const SPEECH_MUTED_KEY = 'syncstream_speechMuted';
+const muteBtn = document.getElementById('muteBtn');
+const fsMuteBtn = document.getElementById('fsMuteBtn');
+let speechMuted = localStorage.getItem(SPEECH_MUTED_KEY) === '1';
+
+function renderMuteButtons() {
+    if (muteBtn) {
+        muteBtn.textContent = speechMuted ? '🔇 Chat Voice Off' : '🔊 Chat Voice';
+        muteBtn.setAttribute('aria-pressed', String(speechMuted));
+        muteBtn.classList.toggle('muted', speechMuted);
+    }
+    if (fsMuteBtn) {
+        fsMuteBtn.textContent = speechMuted ? '🔇' : '🔊';
+        fsMuteBtn.setAttribute('aria-pressed', String(speechMuted));
+        const label = speechMuted ? 'Unmute chat voice' : 'Mute chat voice';
+        fsMuteBtn.setAttribute('aria-label', label);
+        fsMuteBtn.title = label;
+    }
+}
+
+function silenceSpeech() {
+    speechQueue.length = 0;
+    speechBusy = false;
+    if (!supportsSpeech()) return;
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+}
+
+function setSpeechMuted(muted) {
+    speechMuted = muted;
+    localStorage.setItem(SPEECH_MUTED_KEY, muted ? '1' : '0');
+    renderMuteButtons();
+    if (muted) silenceSpeech();
+}
+
+function toggleSpeechMuted() {
+    setSpeechMuted(!speechMuted);
+}
+
+if (muteBtn) muteBtn.addEventListener('click', toggleSpeechMuted);
+if (fsMuteBtn) fsMuteBtn.addEventListener('click', toggleSpeechMuted);
+renderMuteButtons();
 
 
 // --- Event Listeners: Landing ---

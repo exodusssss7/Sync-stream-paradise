@@ -12,7 +12,8 @@ const io = new Server(server);
 const PORT = process.env.PORT || 3000;
 
 // Emojis the room is allowed to react with (must match public/app.js)
-const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏'];
+// The first six are the buttons in the row; the rest sit behind the "..." picker.
+const REACTIONS = ['♥️', '😭', '😂', '🥵', '🥶', '🌚', '😮', '😢', '🔥', '👏', '🎉', '💀', '😍', '🥳', '🤯', '😴', '👍', '💔'];
 
 // Middleware to serve static files from 'public' directory
 app.use(express.static(path.join(__dirname, 'public')));
