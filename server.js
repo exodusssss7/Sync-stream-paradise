@@ -11,6 +11,9 @@ const io = new Server(server);
 
 const PORT = process.env.PORT || 3000;
 
+// Emojis the room is allowed to react with (must match public/app.js)
+const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏'];
+
 // Middleware to serve static files from 'public' directory
 app.use(express.static(path.join(__dirname, 'public')));
 // Middleware to parse JSON
@@ -215,6 +218,20 @@ io.on('connection', (socket) => {
         if (roomId && rooms[roomId]) {
             io.to(roomId).emit('chatMessage', { sender: socket.data.nickname, message });
         }
+    });
+
+    // Live reactions: one tap, broadcast to everyone in the room (sender included)
+    socket.on('reaction', (emoji) => {
+        const roomId = socket.data.roomId;
+        if (!roomId || !rooms[roomId]) return;
+        if (typeof emoji !== 'string' || !REACTIONS.includes(emoji)) return;
+
+        // Cheap flood guard: ignore taps faster than one per 150ms per socket
+        const now = Date.now();
+        if (socket.data.lastReactionAt && now - socket.data.lastReactionAt < 150) return;
+        socket.data.lastReactionAt = now;
+
+        io.to(roomId).emit('reaction', { emoji, sender: socket.data.nickname });
     });
 
 

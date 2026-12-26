@@ -73,12 +73,17 @@
                         <video id="syncPlayer" controls preload="auto"></video>
                         <button id="exitFsBtn">← Back</button>
                         <div id="chatOverlay" class="hidden"></div>
+                        <div id="reactionLayer" aria-hidden="true"></div>
+                        <div id="fsReactionBar" class="reaction-bar" role="group" aria-label="Send a reaction"></div>
                         <div id="fastReplyContainer">
                             <input type="text" id="fsChatInput" placeholder="Fast reply...">
                             <button id="fsSendBtn" class="btn primary small">Send</button>
                         </div>
                     </div>
-                    <button id="fullscreenBtn" class="btn secondary small" style="margin-top: 10px;">Toggle Fullscreen</button>
+                    <div class="video-toolbar">
+                        <div id="reactionBar" class="reaction-bar" role="group" aria-label="Send a reaction"></div>
+                        <button id="fullscreenBtn" class="btn secondary small">Toggle Fullscreen</button>
+                    </div>
                 </div>
                 <div id="waitingMessage">
                     <p>Waiting for Admin to upload a video...</p>

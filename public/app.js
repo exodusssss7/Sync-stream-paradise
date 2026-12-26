@@ -36,6 +36,9 @@ const themeToggle = document.getElementById('themeToggle');
 const exitFsBtn = document.getElementById('exitFsBtn');
 const fsChatInput = document.getElementById('fsChatInput');
 const fsSendBtn = document.getElementById('fsSendBtn');
+const reactionBar = document.getElementById('reactionBar');
+const fsReactionBar = document.getElementById('fsReactionBar');
+const reactionLayer = document.getElementById('reactionLayer');
 
 // State
 let currentRoomId = null;
@@ -352,6 +355,166 @@ exitFsBtn.addEventListener('click', () => {
 });
 
 
+// --- Live Reactions ---
+const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏'];
+
+function buildReactionBar(container) {
+    if (!container) return;
+    REACTIONS.forEach((emoji) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'reaction-btn';
+        btn.textContent = emoji;
+        btn.title = 'React ' + emoji;
+        btn.setAttribute('aria-label', 'React with ' + emoji);
+        btn.addEventListener('click', () => sendReaction(emoji));
+        container.appendChild(btn);
+    });
+}
+
+function sendReaction(emoji) {
+    if (!currentRoomId) return;
+    socket.emit('reaction', emoji);
+}
+
+function spawnReaction(emoji, sender) {
+    if (!reactionLayer) return;
+
+    const float = document.createElement('div');
+    float.className = 'reaction-float';
+
+    const emojiEl = document.createElement('span');
+    emojiEl.className = 'reaction-float-emoji';
+    emojiEl.textContent = emoji;
+    float.appendChild(emojiEl);
+
+    if (sender) {
+        const nameEl = document.createElement('span');
+        nameEl.className = 'reaction-float-name';
+        nameEl.textContent = sender;
+        float.appendChild(nameEl);
+    }
+
+    // Spread them across the video so a burst doesn't stack in one column
+    float.style.left = (8 + Math.random() * 68) + '%';
+
+    const layerHeight = reactionLayer.clientHeight || 260;
+    float.style.setProperty('--rise', Math.round(layerHeight * 0.62) + 'px');
+    float.style.setProperty('--drift', Math.round((Math.random() * 2 - 1) * 40) + 'px');
+
+    reactionLayer.appendChild(float);
+    setTimeout(() => float.remove(), 2500);
+}
+
+buildReactionBar(reactionBar);
+buildReactionBar(fsReactionBar);
+
+socket.on('reaction', ({ emoji, sender } = {}) => {
+    if (typeof emoji !== 'string') return;
+    spawnReaction(emoji, sender);
+});
+
+
+// --- Chat to Speech ---
+// Every chat message is read out loud on every client in the room, using the
+// browser's own speech synthesis. No key, no service, no cost.
+const speechQueue = [];
+let speechBusy = false;
+let chosenVoice = null;
+
+function supportsSpeech() {
+    return typeof window !== 'undefined' && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+}
+
+// Indian English reads Hinglish most naturally: the English words keep their
+// English pronunciation, which a Hindi voice would mangle on a Latin-script
+// Hinglish message. Hindi is the second choice, then any English voice, then
+// whatever the device offers.
+function pickVoice() {
+    if (!supportsSpeech()) return null;
+    const voices = window.speechSynthesis.getVoices() || [];
+    if (!voices.length) return null;
+    const find = (re) => voices.find((v) => re.test(v.lang || ''));
+    return find(/^en[-_]IN\b/i)
+        || find(/^hi[-_]IN\b/i)
+        || find(/^hi\b/i)
+        || find(/^en[-_]GB\b/i)
+        || find(/^en\b/i)
+        || voices.find((v) => v.default)
+        || voices[0];
+}
+
+function refreshVoice() {
+    const picked = pickVoice();
+    if (picked) chosenVoice = picked;
+    return chosenVoice;
+}
+
+if (supportsSpeech()) {
+    refreshVoice();
+    // Voice lists usually arrive after the page has loaded
+    window.speechSynthesis.addEventListener('voiceschanged', refreshVoice);
+}
+
+function enqueueSpeech(sender, text) {
+    if (!supportsSpeech() || !text) return;
+    speechQueue.push({ sender, text });
+    if (!speechBusy) speakNext();
+}
+
+function speakNext() {
+    if (!speechQueue.length) {
+        speechBusy = false;
+        return;
+    }
+    speechBusy = true;
+
+    const { sender, text } = speechQueue.shift();
+    const spoken = sender ? sender + ' says ' + text : text;
+    const utterance = new SpeechSynthesisUtterance(spoken);
+
+    const voice = refreshVoice();
+    if (voice) {
+        // A device can hand back a voice object it then refuses to accept;
+        // fall back to its default rather than wedging the queue.
+        try {
+            utterance.voice = voice;
+            utterance.lang = voice.lang;
+        } catch (e) {
+            console.log('Voice rejected, using the device default:', e);
+        }
+    }
+    utterance.rate = 1;
+    utterance.pitch = 1;
+
+    let finished = false;
+    // Safety net: some browsers never fire onend if synthesis stalls or the
+    // tab gets backgrounded. Free the queue instead of letting it wedge.
+    const watchdog = setTimeout(() => {
+        try { window.speechSynthesis.cancel(); } catch (e) {}
+        done();
+    }, Math.max(8000, spoken.length * 220));
+
+    function done() {
+        if (finished) return;
+        finished = true;
+        clearTimeout(watchdog);
+        setTimeout(speakNext, 120);
+    }
+
+    utterance.onend = done;
+    utterance.onerror = done;
+
+    try {
+        window.speechSynthesis.resume(); // Chrome sometimes starts paused
+        window.speechSynthesis.speak(utterance);
+    } catch (e) {
+        console.log('Speech failed:', e);
+        done();
+    }
+}
+
+
 // --- Event Listeners: Landing ---
 
 createBtn.addEventListener('click', () => {
@@ -524,6 +687,10 @@ fsChatInput.addEventListener('keypress', (e) => {
 
 socket.on('chatMessage', ({ sender, message }) => {
     appendMessage(sender, message);
+    // System lines (joins, leaves, errors) stay visual; user chat is spoken
+    if (sender !== 'System') {
+        enqueueSpeech(sender, message);
+    }
 });
 
 leaveBtn.addEventListener('click', () => {
