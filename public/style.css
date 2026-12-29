@@ -806,6 +806,7 @@ body.dark-mode .chat-container h3 {
 #subtitleControls {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 8px;
 }
 
