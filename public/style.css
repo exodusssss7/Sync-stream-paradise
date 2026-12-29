@@ -797,6 +797,62 @@ body.dark-mode .chat-container h3 {
     }
 }
 
+/* ============================================================
+   Subtitles (added feature)
+   Import .srt/.vtt from the toolbar; the host's file also reaches
+   everyone else in the room. Cues render as the video's own track.
+   ============================================================ */
+
+#subtitleControls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+#ccToggleBtn[aria-pressed="true"] {
+    background-color: var(--primary-color);
+    color: #000;
+}
+
+#ccClearBtn {
+    padding: 0.5rem 0.8rem;
+}
+
+#fsCcBtn {
+    position: absolute;
+    top: 20px;
+    right: 76px;
+    background: rgba(0, 0, 0, 0.6);
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    padding: 8px 12px;
+    cursor: pointer;
+    font-size: 1rem;
+    line-height: 1;
+    font-family: sans-serif;
+    box-shadow: none;
+    z-index: 20;
+}
+
+#fsCcBtn:hover {
+    background: rgba(0, 0, 0, 0.9);
+}
+
+#fsCcBtn:active {
+    transform: none;
+    box-shadow: none;
+}
+
+#fsCcBtn[aria-pressed="true"] {
+    background: rgba(255, 107, 107, 0.85);
+    color: #000;
+}
+
+#videoWrapper:not(:fullscreen) #fsCcBtn {
+    display: none !important;
+}
+
 /* Mobile responsiveness */
 @media (max-width: 768px) {
     .main-content {

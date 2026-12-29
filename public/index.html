@@ -73,6 +73,7 @@
                         <video id="syncPlayer" controls preload="auto"></video>
                         <button id="exitFsBtn">← Back</button>
                         <button id="fsMuteBtn" type="button" aria-pressed="false" aria-label="Mute chat voice" title="Mute chat voice">🔊</button>
+                        <button id="fsCcBtn" type="button" aria-pressed="false" aria-label="Subtitles" title="Subtitles">CC</button>
                         <div id="chatOverlay" class="hidden"></div>
                         <div id="reactionLayer" aria-hidden="true"></div>
                         <div id="fsReactionBar" class="reaction-bar" role="group" aria-label="Send a reaction"></div>
@@ -85,6 +86,12 @@
                         <div id="reactionBar" class="reaction-bar" role="group" aria-label="Send a reaction"></div>
                         <button id="muteBtn" type="button" class="btn secondary small" aria-pressed="false">🔊 Chat Voice</button>
                         <button id="fullscreenBtn" class="btn secondary small">Toggle Fullscreen</button>
+                        <div id="subtitleControls">
+                            <button id="ccImportBtn" type="button" class="btn secondary small" title="Import subtitles (.srt or .vtt)">CC Subtitles</button>
+                            <button id="ccToggleBtn" type="button" class="btn secondary small hidden" aria-pressed="false">CC Off</button>
+                            <button id="ccClearBtn" type="button" class="btn secondary small hidden" aria-label="Remove subtitles" title="Remove subtitles">✕</button>
+                            <input type="file" id="subtitleUpload" accept=".srt,.vtt,text/vtt,application/x-subrip,text/plain" class="hidden">
+                        </div>
                     </div>
                 </div>
                 <div id="waitingMessage">

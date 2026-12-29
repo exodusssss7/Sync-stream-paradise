@@ -39,6 +39,11 @@ const fsSendBtn = document.getElementById('fsSendBtn');
 const reactionBar = document.getElementById('reactionBar');
 const fsReactionBar = document.getElementById('fsReactionBar');
 const reactionLayer = document.getElementById('reactionLayer');
+const ccImportBtn = document.getElementById('ccImportBtn');
+const ccToggleBtn = document.getElementById('ccToggleBtn');
+const ccClearBtn = document.getElementById('ccClearBtn');
+const subtitleUpload = document.getElementById('subtitleUpload');
+const fsCcBtn = document.getElementById('fsCcBtn');
 
 // State
 let currentRoomId = null;
@@ -136,6 +141,11 @@ function setupVideoUI(roomData) {
         if (roomData.hasVideo) {
             loadVideo(roomData.videoTime, roomData.videoStatus, roomData.videoUrl);
         }
+    }
+
+    // Subtitles the host already shared with the room
+    if (roomData && roomData.subtitles && roomData.subtitles.vtt) {
+        applySubtitles(roomData.subtitles.vtt, roomData.subtitles.name);
     }
 }
 
@@ -472,6 +482,208 @@ socket.on('reaction', ({ emoji, sender } = {}) => {
     if (typeof emoji !== 'string') return;
     spawnReaction(emoji, sender);
 });
+
+
+// --- Subtitles (added feature) ---
+// Import an .srt or .vtt file and play it over the video. The host's file is
+// shared with the room; anyone else's stays on their own screen. Cues are native
+// text tracks, so they follow play, pause and seeking on their own.
+const MAX_SUBTITLE_BYTES = 700000;
+
+let subtitleTrack = null;
+let subtitleUrl = null;
+let subtitlesShown = false;
+
+// Subtitle files arrive as UTF-8, UTF-16 with a BOM, or older Windows-1252.
+function decodeSubtitles(buffer) {
+    const bytes = new Uint8Array(buffer);
+    try {
+        if (bytes.length > 1 && bytes[0] === 0xFF && bytes[1] === 0xFE) {
+            return new TextDecoder('utf-16le').decode(buffer);
+        }
+        if (bytes.length > 1 && bytes[0] === 0xFE && bytes[1] === 0xFF) {
+            return new TextDecoder('utf-16be').decode(buffer);
+        }
+    } catch (e) {
+        console.log('UTF-16 subtitle decode failed:', e);
+    }
+
+    const utf8 = new TextDecoder('utf-8').decode(buffer);
+    const broken = (utf8.match(/\uFFFD/g) || []).length;
+    if (broken > 0) {
+        try {
+            const legacy = new TextDecoder('windows-1252').decode(buffer);
+            if ((legacy.match(/\uFFFD/g) || []).length < broken) return legacy;
+        } catch (e) {
+            // keep the UTF-8 read
+        }
+    }
+    return utf8;
+}
+
+// Browsers only play WebVTT, so .srt files are converted here in the page.
+function toWebVtt(raw) {
+    const text = raw.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    if (/^\s*WEBVTT/.test(text)) return text;
+
+    const lines = text.split('\n');
+    const out = ['WEBVTT', ''];
+
+    for (let i = 0; i < lines.length; i++) {
+        let line = lines[i];
+
+        // A bare number just before a timing line is an SRT cue counter; VTT doesn't need it
+        if (/^\s*\d+\s*$/.test(line)) {
+            let j = i + 1;
+            while (j < lines.length && lines[j].trim() === '') j++;
+            if (j < lines.length && lines[j].indexOf('-->') !== -1) continue;
+        }
+
+        // SRT writes a comma before the milliseconds, WebVTT a dot
+        if (line.indexOf('-->') !== -1) {
+            line = line
+                .replace(/(\d{1,3}:\d{2}:\d{2}),(\d{1,3})/g, '$1.$2')
+                .replace(/(\d{1,3}:\d{2}),(\d{1,3})/g, '$1.$2');
+        }
+
+        out.push(line);
+    }
+
+    return out.join('\n');
+}
+
+function renderSubtitleControls() {
+    const loaded = !!subtitleTrack;
+
+    if (ccToggleBtn) {
+        ccToggleBtn.classList.toggle('hidden', !loaded);
+        ccToggleBtn.textContent = subtitlesShown ? 'CC On' : 'CC Off';
+        ccToggleBtn.setAttribute('aria-pressed', String(loaded && subtitlesShown));
+    }
+    if (ccClearBtn) ccClearBtn.classList.toggle('hidden', !loaded);
+    if (fsCcBtn) {
+        fsCcBtn.textContent = (loaded && !subtitlesShown) ? 'CC off' : 'CC';
+        fsCcBtn.setAttribute('aria-pressed', String(loaded && subtitlesShown));
+    }
+}
+
+function setSubtitlesShown(show) {
+    subtitlesShown = !!show;
+
+    const tracks = syncPlayer.textTracks;
+    for (let i = 0; i < tracks.length; i++) {
+        if (tracks[i].kind === 'subtitles' || tracks[i].kind === 'captions') {
+            tracks[i].mode = subtitlesShown ? 'showing' : 'hidden';
+        }
+    }
+
+    renderSubtitleControls();
+}
+
+function applySubtitles(vtt, name) {
+    if (typeof vtt !== 'string' || !vtt.trim()) {
+        clearSubtitles();
+        return;
+    }
+
+    clearSubtitles();
+
+    const blob = new Blob([vtt], { type: 'text/vtt' });
+    subtitleUrl = URL.createObjectURL(blob);
+
+    const track = document.createElement('track');
+    track.kind = 'subtitles';
+    track.label = name || 'Subtitles';
+    track.srclang = 'en';
+    track.default = true;
+    track.src = subtitleUrl;
+    subtitleTrack = track;
+
+    syncPlayer.appendChild(track);
+
+    // The track has to be in the video element before its mode can be set
+    track.addEventListener('load', () => setSubtitlesShown(true));
+    setSubtitlesShown(true);
+}
+
+function clearSubtitles() {
+    const tracks = syncPlayer.querySelectorAll('track');
+    for (let i = 0; i < tracks.length; i++) tracks[i].remove();
+
+    if (subtitleUrl) {
+        URL.revokeObjectURL(subtitleUrl);
+        subtitleUrl = null;
+    }
+
+    subtitleTrack = null;
+    subtitlesShown = false;
+    renderSubtitleControls();
+}
+
+function pickSubtitleFile() {
+    if (subtitleUpload) subtitleUpload.click();
+}
+
+if (ccImportBtn) ccImportBtn.addEventListener('click', pickSubtitleFile);
+if (ccToggleBtn) ccToggleBtn.addEventListener('click', () => setSubtitlesShown(!subtitlesShown));
+if (ccClearBtn) {
+    ccClearBtn.addEventListener('click', () => {
+        clearSubtitles();
+        if (isUserAdmin && currentRoomId) socket.emit('setSubtitles', { vtt: '' });
+    });
+}
+if (fsCcBtn) {
+    fsCcBtn.addEventListener('click', () => {
+        if (!subtitleTrack) {
+            pickSubtitleFile();
+            return;
+        }
+        setSubtitlesShown(!subtitlesShown);
+    });
+}
+
+if (subtitleUpload) {
+    subtitleUpload.addEventListener('change', async () => {
+        const file = subtitleUpload.files && subtitleUpload.files[0];
+        subtitleUpload.value = '';
+        if (!file) return;
+
+        try {
+            const buffer = await file.arrayBuffer();
+            const vtt = toWebVtt(decodeSubtitles(buffer));
+            const label = file.name.replace(/\.[^.]+$/, '');
+
+            if (vtt.length > MAX_SUBTITLE_BYTES) {
+                appendMessage('System', 'That subtitle file is too big to load (about 700 KB is the limit).');
+                return;
+            }
+
+            applySubtitles(vtt, label);
+            appendMessage('System', 'Subtitles loaded: ' + file.name);
+
+            // Only the host's file goes to the rest of the room
+            if (isUserAdmin && currentRoomId) {
+                socket.emit('setSubtitles', { vtt: vtt, name: label });
+            }
+        } catch (e) {
+            console.error('Subtitle read failed:', e);
+            appendMessage('System', 'Could not read that subtitle file.');
+        }
+    });
+}
+
+// The host's subtitles arrive here; other viewers' files never leave their screen
+socket.on('subtitles', (data) => {
+    if (data && typeof data.vtt === 'string' && data.vtt.trim()) {
+        applySubtitles(data.vtt, data.name);
+        appendMessage('System', 'The host loaded subtitles.');
+    } else {
+        clearSubtitles();
+        appendMessage('System', 'The host turned subtitles off.');
+    }
+});
+
+renderSubtitleControls();
 
 
 // --- Chat to Speech ---

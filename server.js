@@ -34,6 +34,7 @@ if (!fs.existsSync('uploads/')){
 //   hasVideo: boolean,
 //   videoPath: string,
 //   videoUrl: string | null,
+//   subtitles: { vtt: string, name: string } | null,
 //   cleanupTimer: NodeJS.Timeout | null
 // }
 const rooms = {};
@@ -165,6 +166,7 @@ io.on('connection', (socket) => {
             videoStatus: 'paused',
             hasVideo: false,
             videoUrl: null,
+            subtitles: null,
             cleanupTimer: null
         };
 
@@ -210,7 +212,8 @@ io.on('connection', (socket) => {
             hasVideo: room.hasVideo,
             videoTime: room.videoTime,
             videoStatus: room.videoStatus,
-            videoUrl: room.videoUrl
+            videoUrl: room.videoUrl,
+            subtitles: room.subtitles
         });
     });
 
@@ -249,6 +252,28 @@ io.on('connection', (socket) => {
 
             io.to(roomId).emit('videoReady', { url: url });
         }
+    });
+
+    // Admin shares subtitles with the room. Any viewer can still load their own
+    // file locally; only the admin's reaches everybody else.
+    socket.on('setSubtitles', ({ vtt, name } = {}) => {
+        const roomId = socket.data.roomId;
+        const userId = socket.data.userId;
+
+        if (!roomId || !rooms[roomId] || rooms[roomId].adminId !== userId) return;
+        if (typeof vtt !== 'string') return;
+
+        // Same 700 KB ceiling the client enforces, comfortably inside Socket.IO's 1 MB message limit
+        if (vtt.length > 700000) return;
+
+        rooms[roomId].subtitles = vtt.trim()
+            ? {
+                vtt: vtt,
+                name: (typeof name === 'string' && name.trim()) ? name.trim().slice(0, 120) : 'subtitles.vtt'
+            }
+            : null;
+
+        socket.to(roomId).emit('subtitles', rooms[roomId].subtitles);
     });
 
     // Admin video controls sync
