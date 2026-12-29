@@ -44,6 +44,11 @@ const ccToggleBtn = document.getElementById('ccToggleBtn');
 const ccClearBtn = document.getElementById('ccClearBtn');
 const subtitleUpload = document.getElementById('subtitleUpload');
 const fsCcBtn = document.getElementById('fsCcBtn');
+const subtitleDelay = document.getElementById('subtitleDelay');
+const ccDelayDown = document.getElementById('ccDelayDown');
+const ccDelayUp = document.getElementById('ccDelayUp');
+const ccDelayReset = document.getElementById('ccDelayReset');
+const ccDelayValue = document.getElementById('ccDelayValue');
 
 // State
 let currentRoomId = null;
@@ -91,6 +96,7 @@ function showPartyUI(roomId, isAdmin, roomData = {}) {
     displayRoomId.textContent = roomId;
 
     setupVideoUI(roomData);
+    renderSubtitleControls();
 }
 
 // --- Video & Sync Logic ---
@@ -145,7 +151,7 @@ function setupVideoUI(roomData) {
 
     // Subtitles the host already shared with the room
     if (roomData && roomData.subtitles && roomData.subtitles.vtt) {
-        applySubtitles(roomData.subtitles.vtt, roomData.subtitles.name);
+        applySubtitles(roomData.subtitles.vtt, roomData.subtitles.name, roomData.subtitles.offset);
     }
 }
 
@@ -485,14 +491,19 @@ socket.on('reaction', ({ emoji, sender } = {}) => {
 
 
 // --- Subtitles (added feature) ---
-// Import an .srt or .vtt file and play it over the video. The host's file is
-// shared with the room; anyone else's stays on their own screen. Cues are native
-// text tracks, so they follow play, pause and seeking on their own.
+// The admin imports an .srt or .vtt file and it plays over the video for the
+// whole room. Cues are native text tracks, so they follow play, pause and
+// seeking on their own. Only the admin gets the import and delay controls.
 const MAX_SUBTITLE_BYTES = 700000;
+const SUBTITLE_DELAY_STEP = 0.5; // seconds per press of the delay buttons
+const SUBTITLE_DELAY_MAX = 30;   // how far the admin can shift the cues
 
 let subtitleTrack = null;
 let subtitleUrl = null;
 let subtitlesShown = false;
+let subtitleBaseVtt = null; // the imported file, unshifted
+let subtitleName = '';
+let subtitleOffset = 0;     // seconds; set by the admin, same for the whole room
 
 // Subtitle files arrive as UTF-8, UTF-16 with a BOM, or older Windows-1252.
 function decodeSubtitles(buffer) {
@@ -552,9 +563,16 @@ function toWebVtt(raw) {
     return out.join('\n');
 }
 
+function formatSubtitleDelay(seconds) {
+    const value = Math.round(seconds * 10) / 10;
+    return (value > 0 ? '+' : '') + value.toFixed(1) + 's';
+}
+
 function renderSubtitleControls() {
     const loaded = !!subtitleTrack;
 
+    // Importing is the admin's job: their file is the one the room watches
+    if (ccImportBtn) ccImportBtn.classList.toggle('hidden', !isUserAdmin);
     if (ccToggleBtn) {
         ccToggleBtn.classList.toggle('hidden', !loaded);
         ccToggleBtn.textContent = subtitlesShown ? 'CC On' : 'CC Off';
@@ -562,8 +580,15 @@ function renderSubtitleControls() {
     }
     if (ccClearBtn) ccClearBtn.classList.toggle('hidden', !loaded);
     if (fsCcBtn) {
+        // A viewer only ever has the host's file, so their fullscreen CC button
+        // shows up with it. The admin can open a file from there as well.
+        fsCcBtn.classList.toggle('hidden', !loaded && !isUserAdmin);
         fsCcBtn.textContent = (loaded && !subtitlesShown) ? 'CC off' : 'CC';
         fsCcBtn.setAttribute('aria-pressed', String(loaded && subtitlesShown));
+    }
+    if (subtitleDelay) {
+        subtitleDelay.classList.toggle('hidden', !(isUserAdmin && loaded));
+        if (ccDelayValue) ccDelayValue.textContent = formatSubtitleDelay(subtitleOffset);
     }
 }
 
@@ -580,20 +605,84 @@ function setSubtitlesShown(show) {
     renderSubtitleControls();
 }
 
-function applySubtitles(vtt, name) {
+// Move every cue in a WebVTT file by `offset` seconds (positive = later).
+// The imported file is kept as it came and shifted on the fly, so a nudge in
+// timing costs nothing and the original is still there to shift back.
+function shiftVtt(vtt, offset) {
+    if (!offset) return vtt;
+
+    const delta = Math.round(offset * 1000);
+
+    const parse = (stamp) => {
+        const m = /^(\d{1,3}):(\d{2}):(\d{2})\.(\d{3})$/.exec(stamp.trim());
+        if (!m) return null;
+        return ((+m[1]) * 3600 + (+m[2]) * 60 + (+m[3])) * 1000 + (+m[4]);
+    };
+    const format = (ms) => {
+        const t = Math.max(0, ms);
+        const h = Math.floor(t / 3600000);
+        const m = Math.floor((t % 3600000) / 60000);
+        const s = Math.floor((t % 60000) / 1000);
+        const rest = t % 1000;
+        return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' +
+            String(s).padStart(2, '0') + '.' + String(rest).padStart(3, '0');
+    };
+
+    const lines = vtt.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+        const arrow = lines[i].indexOf('-->');
+        if (arrow === -1) continue;
+
+        const start = parse(lines[i].slice(0, arrow));
+        const right = lines[i].slice(arrow + 3).trim();
+        const endToken = right.split(/\s+/)[0] || '';
+        const end = parse(endToken);
+        if (start === null || end === null) continue; // cue text that happens to contain an arrow
+
+        const settings = right.slice(endToken.length).trim();
+        lines[i] = format(start + delta) + ' --> ' + format(end + delta) + (settings ? ' ' + settings : '');
+    }
+
+    return lines.join('\n');
+}
+
+function applySubtitles(vtt, name, offset) {
     if (typeof vtt !== 'string' || !vtt.trim()) {
         clearSubtitles();
         return;
     }
 
-    clearSubtitles();
+    subtitleBaseVtt = vtt;
+    subtitleName = (typeof name === 'string' && name) ? name : 'subtitles.vtt';
+    subtitleOffset = (typeof offset === 'number' && isFinite(offset)) ? offset : 0;
+    subtitlesShown = true;
+    buildSubtitleTrack();
+}
 
-    const blob = new Blob([vtt], { type: 'text/vtt' });
+// Rebuild the video's text track from the imported file at the current delay.
+// Runs on load and on every delay change, keeping captions on or off as they were.
+function buildSubtitleTrack() {
+    const old = syncPlayer.querySelectorAll('track');
+    for (let i = 0; i < old.length; i++) old[i].remove();
+
+    if (subtitleUrl) {
+        URL.revokeObjectURL(subtitleUrl);
+        subtitleUrl = null;
+    }
+    subtitleTrack = null;
+
+    if (!subtitleBaseVtt) {
+        subtitlesShown = false;
+        renderSubtitleControls();
+        return;
+    }
+
+    const blob = new Blob([shiftVtt(subtitleBaseVtt, subtitleOffset)], { type: 'text/vtt' });
     subtitleUrl = URL.createObjectURL(blob);
 
     const track = document.createElement('track');
     track.kind = 'subtitles';
-    track.label = name || 'Subtitles';
+    track.label = subtitleName;
     track.srclang = 'en';
     track.default = true;
     track.src = subtitleUrl;
@@ -602,8 +691,8 @@ function applySubtitles(vtt, name) {
     syncPlayer.appendChild(track);
 
     // The track has to be in the video element before its mode can be set
-    track.addEventListener('load', () => setSubtitlesShown(true));
-    setSubtitlesShown(true);
+    track.addEventListener('load', () => setSubtitlesShown(subtitlesShown));
+    setSubtitlesShown(subtitlesShown);
 }
 
 function clearSubtitles() {
@@ -616,11 +705,15 @@ function clearSubtitles() {
     }
 
     subtitleTrack = null;
+    subtitleBaseVtt = null;
+    subtitleName = '';
+    subtitleOffset = 0;
     subtitlesShown = false;
     renderSubtitleControls();
 }
 
 function pickSubtitleFile() {
+    if (!isUserAdmin) return; // only the admin imports subtitles
     if (subtitleUpload) subtitleUpload.click();
 }
 
@@ -641,6 +734,26 @@ if (fsCcBtn) {
         setSubtitlesShown(!subtitlesShown);
     });
 }
+
+// --- Subtitle delay (admin only) ---
+// The admin's shift applies to the whole room: the admin's page moves its own
+// cues and sends the offset, which the server keeps with the file for late joiners.
+function nudgeSubtitleDelay(seconds) {
+    if (!isUserAdmin || !subtitleBaseVtt) return;
+
+    const next = Math.max(-SUBTITLE_DELAY_MAX, Math.min(SUBTITLE_DELAY_MAX,
+        Math.round((subtitleOffset + seconds) * 100) / 100));
+    if (next === subtitleOffset) return;
+
+    subtitleOffset = next;
+    buildSubtitleTrack();
+
+    if (currentRoomId) socket.emit('setSubtitleDelay', { offset: subtitleOffset });
+}
+
+if (ccDelayDown) ccDelayDown.addEventListener('click', () => nudgeSubtitleDelay(-SUBTITLE_DELAY_STEP));
+if (ccDelayUp) ccDelayUp.addEventListener('click', () => nudgeSubtitleDelay(SUBTITLE_DELAY_STEP));
+if (ccDelayReset) ccDelayReset.addEventListener('click', () => nudgeSubtitleDelay(-subtitleOffset));
 
 if (subtitleUpload) {
     subtitleUpload.addEventListener('change', async () => {
@@ -672,15 +785,23 @@ if (subtitleUpload) {
     });
 }
 
-// The host's subtitles arrive here; other viewers' files never leave their screen
+// The host's subtitles arrive here, and so does every delay change
 socket.on('subtitles', (data) => {
     if (data && typeof data.vtt === 'string' && data.vtt.trim()) {
-        applySubtitles(data.vtt, data.name);
+        applySubtitles(data.vtt, data.name, data.offset);
         appendMessage('System', 'The host loaded subtitles.');
     } else {
         clearSubtitles();
         appendMessage('System', 'The host turned subtitles off.');
     }
+});
+
+socket.on('subtitleDelay', (data) => {
+    if (!subtitleBaseVtt) return;
+    const offset = (data && typeof data.offset === 'number' && isFinite(data.offset)) ? data.offset : 0;
+    if (offset === subtitleOffset) return;
+    subtitleOffset = offset;
+    buildSubtitleTrack();
 });
 
 renderSubtitleControls();

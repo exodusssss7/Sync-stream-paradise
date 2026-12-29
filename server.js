@@ -254,8 +254,9 @@ io.on('connection', (socket) => {
         }
     });
 
-    // Admin shares subtitles with the room. Any viewer can still load their own
-    // file locally; only the admin's reaches everybody else.
+    // Admin shares subtitles with the room. Only the admin can import them now,
+    // so this is the only path a subtitle file takes into the room. The delay
+    // offset lives next to the file so late joiners get the same cue timing.
     socket.on('setSubtitles', ({ vtt, name } = {}) => {
         const roomId = socket.data.roomId;
         const userId = socket.data.userId;
@@ -269,11 +270,30 @@ io.on('connection', (socket) => {
         rooms[roomId].subtitles = vtt.trim()
             ? {
                 vtt: vtt,
-                name: (typeof name === 'string' && name.trim()) ? name.trim().slice(0, 120) : 'subtitles.vtt'
+                name: (typeof name === 'string' && name.trim()) ? name.trim().slice(0, 120) : 'subtitles.vtt',
+                offset: 0
             }
             : null;
 
         socket.to(roomId).emit('subtitles', rooms[roomId].subtitles);
+    });
+
+    // Admin shifts the subtitle timing (positive = cues later). Only the offset
+    // travels, not the file: every viewer shifts their own copy of the same cues.
+    socket.on('setSubtitleDelay', ({ offset } = {}) => {
+        const roomId = socket.data.roomId;
+        const userId = socket.data.userId;
+
+        if (!roomId || !rooms[roomId] || rooms[roomId].adminId !== userId) return;
+        if (!rooms[roomId].subtitles) return;
+
+        const value = Number(offset);
+        if (!isFinite(value)) return;
+
+        const clamped = Math.max(-30, Math.min(30, Math.round(value * 100) / 100));
+        rooms[roomId].subtitles.offset = clamped;
+
+        socket.to(roomId).emit('subtitleDelay', { offset: clamped });
     });
 
     // Admin video controls sync

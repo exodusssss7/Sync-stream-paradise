@@ -87,9 +87,15 @@
                         <button id="muteBtn" type="button" class="btn secondary small" aria-pressed="false">🔊 Chat Voice</button>
                         <button id="fullscreenBtn" class="btn secondary small">Toggle Fullscreen</button>
                         <div id="subtitleControls">
-                            <button id="ccImportBtn" type="button" class="btn secondary small" title="Import subtitles (.srt or .vtt)">CC Subtitles</button>
+                            <button id="ccImportBtn" type="button" class="btn secondary small hidden" title="Import subtitles (.srt or .vtt)">CC Subtitles</button>
                             <button id="ccToggleBtn" type="button" class="btn secondary small hidden" aria-pressed="false">CC Off</button>
                             <button id="ccClearBtn" type="button" class="btn secondary small hidden" aria-label="Remove subtitles" title="Remove subtitles">✕</button>
+                            <div id="subtitleDelay" class="hidden" role="group" aria-label="Subtitle delay, shared with the room">
+                                <button id="ccDelayDown" type="button" class="btn secondary small" aria-label="Subtitles 0.5 seconds earlier" title="Subtitles 0.5 seconds earlier">−</button>
+                                <span id="ccDelayValue" title="Subtitle delay, shared with the room">0.0s</span>
+                                <button id="ccDelayUp" type="button" class="btn secondary small" aria-label="Subtitles 0.5 seconds later" title="Subtitles 0.5 seconds later">+</button>
+                                <button id="ccDelayReset" type="button" class="btn secondary small" title="Back to the file's own timing">Reset</button>
+                            </div>
                             <input type="file" id="subtitleUpload" accept=".srt,.vtt,text/vtt,application/x-subrip,text/plain" class="hidden">
                         </div>
                     </div>

@@ -799,8 +799,8 @@ body.dark-mode .chat-container h3 {
 
 /* ============================================================
    Subtitles (added feature)
-   Import .srt/.vtt from the toolbar; the host's file also reaches
-   everyone else in the room. Cues render as the video's own track.
+   The admin imports .srt/.vtt from the toolbar and it reaches everyone
+   in the room. Cues render as the video's own track.
    ============================================================ */
 
 #subtitleControls {
@@ -816,6 +816,25 @@ body.dark-mode .chat-container h3 {
 
 #ccClearBtn {
     padding: 0.5rem 0.8rem;
+}
+
+/* Subtitle delay, shown to the room admin only */
+#subtitleDelay {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+#subtitleDelay .btn.small {
+    padding: 0.5rem 0.7rem;
+}
+
+#ccDelayValue {
+    min-width: 3.4em;
+    text-align: center;
+    font-family: var(--font-heading);
+    font-size: 0.95rem;
+    font-variant-numeric: tabular-nums;
 }
 
 #fsCcBtn {
