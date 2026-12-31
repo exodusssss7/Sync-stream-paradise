@@ -930,6 +930,18 @@ body.dark-mode .chat-container h3 {
     font-size: 0.85rem;
 }
 
+/* On a phone the panel is narrow, so each field gets its own line */
+@media (max-width: 640px) {
+    .next-video-row {
+        flex-wrap: wrap;
+    }
+
+    .next-video-row input[type="text"],
+    .next-video-row input[type="file"] {
+        flex: 1 1 100%;
+    }
+}
+
 /* Mobile responsiveness */
 @media (max-width: 768px) {
     .main-content {
