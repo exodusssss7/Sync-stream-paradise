@@ -142,11 +142,14 @@ function applyVideo(roomId, entry, by) {
     resetRoomForNewVideo(roomId);
 
     // A file needs a moment to be readable from disk; a link does not.
+    // `by` is the person whose own player already switched (they uploaded it).
+    // A queued video plays later for everyone, so nobody is skipped there.
     const delay = entry.kind === 'file' ? 500 : 0;
+    const skipFor = (by === null) ? null : (by || entry.addedBy);
     setTimeout(() => {
         io.to(roomId).emit('videoReady', {
             url: room.videoUrl,
-            by: by || entry.addedBy,
+            by: skipFor,
             name: entry.name,
             kind: entry.kind
         });
@@ -184,7 +187,8 @@ function playNextInQueue(roomId) {
     if (!room || !room.queue.length) return false;
     const next = room.queue.shift();
     emitQueue(roomId);
-    applyVideo(roomId, next, next.addedBy);
+    // null: the whole room switches, including whoever added it
+    applyVideo(roomId, next, null);
     return true;
 }
 
