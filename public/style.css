@@ -898,16 +898,24 @@ body.dark-mode .chat-container h3 {
     grid-template-rows: 1fr;
     opacity: 1;
     margin-top: 10px;
+    visibility: visible;
     transition: grid-template-rows 260ms cubic-bezier(0.22, 1, 0.36, 1),
                 opacity 180ms ease,
-                margin-top 260ms cubic-bezier(0.22, 1, 0.36, 1);
+                margin-top 260ms cubic-bezier(0.22, 1, 0.36, 1),
+                visibility 0s linear 0s;
     will-change: grid-template-rows;
 }
 
+/* Closed, it is also out of the tab order and out of the way of screen readers */
 #nextVideoPanel.collapsed {
     grid-template-rows: 0fr;
     opacity: 0;
     margin-top: 0;
+    visibility: hidden;
+    transition: grid-template-rows 260ms cubic-bezier(0.22, 1, 0.36, 1),
+                opacity 180ms ease,
+                margin-top 260ms cubic-bezier(0.22, 1, 0.36, 1),
+                visibility 0s linear 260ms;
 }
 
 .next-video-inner {

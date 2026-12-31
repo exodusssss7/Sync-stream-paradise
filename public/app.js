@@ -456,6 +456,8 @@ function canUseNextVideo() {
 function showNextVideoDock() {
     if (!nextVideoDock) return;
     nextVideoDock.classList.toggle('hidden', !canUseNextVideo());
+    // The host keeps both ways in; a viewer only ever gets the file picker
+    if (nextVideoUrlRow) nextVideoUrlRow.classList.toggle('hidden', !isUserAdmin);
 }
 
 function setNextVideoOpen(open) {
