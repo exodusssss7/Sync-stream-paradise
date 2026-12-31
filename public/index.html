@@ -81,6 +81,25 @@
                             <input type="text" id="fsChatInput" placeholder="Fast reply...">
                             <button id="fsSendBtn" class="btn primary small">Send</button>
                         </div>
+                        <!-- Admin only: appears when the video ends, so the next one
+                             comes into the same room instead of a new party -->
+                        <div id="nextVideoPanel" class="hidden" role="dialog" aria-label="Load the next video">
+                            <h4>Video finished</h4>
+                            <div class="next-video-row" id="nextVideoUrlRow">
+                                <input type="text" id="nextVideoUrlInput" placeholder="Paste the next video URL">
+                                <button id="nextVideoLoadBtn" type="button" class="btn primary small">Load Next</button>
+                            </div>
+                            <div class="next-video-row">
+                                <input type="file" id="nextVideoUpload" accept="video/mp4,video/webm,video/ogg,video/x-matroska,.mkv">
+                                <button id="nextVideoUploadBtn" type="button" class="btn primary small">Upload Next</button>
+                            </div>
+                            <div id="nextVideoProgressRow" class="hidden">
+                                <progress id="nextVideoProgress" max="100" value="0"></progress>
+                                <span id="nextVideoPercent">0%</span>
+                            </div>
+                            <p id="nextVideoStatus"></p>
+                            <button id="nextVideoDismiss" type="button" class="btn secondary small">Not now</button>
+                        </div>
                     </div>
                     <div class="video-toolbar">
                         <div id="reactionBar" class="reaction-bar" role="group" aria-label="Send a reaction"></div>

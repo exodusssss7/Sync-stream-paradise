@@ -39,6 +39,20 @@ if (!fs.existsSync('uploads/')){
 // }
 const rooms = {};
 
+// TEMPORARY (asked 2026-01-01): viewers may also bring a video in, by uploading a
+// file only, never a link. Flip this to false and the room is admin-only again.
+const VIEWERS_CAN_UPLOAD = true;
+
+// A new video in the room means the old cues and their delay no longer belong to
+// what is playing. Drop them, and restart the room's clock for the new film.
+function resetRoomForNewVideo(roomId) {
+    const room = rooms[roomId];
+    if (!room) return;
+    room.subtitles = null;
+    room.videoTime = 0;
+    room.videoStatus = 'paused';
+}
+
 // Set up multer for video uploads
 const storage = multer.diskStorage({
     destination: function (req, file, cb) {
@@ -80,14 +94,28 @@ app.post('/upload/:roomId', checkRoomExists, upload.single('video'), (req, res) 
         return res.status(400).json({ error: 'No video file uploaded' });
     }
 
+    // Who may put a video in the room, enforced here and not just by hiding buttons.
+    // The admin always may (same adminId check the subtitle events use). Anyone else
+    // needs the temporary viewer permission above and must actually be in the room.
+    const userId = req.body && req.body.userId;
+    const isAdmin = !!userId && rooms[roomId].adminId === userId;
+    const isMember = !!userId && rooms[roomId].users.has(userId);
+    const mayUpload = isAdmin || (VIEWERS_CAN_UPLOAD && isMember);
+    if (!mayUpload) {
+        try { fs.unlinkSync(req.file.path); } catch (err) {}
+        return res.status(403).json({ error: 'You cannot change the video in this room' });
+    }
+
     // Update room state
     rooms[roomId].hasVideo = true;
     rooms[roomId].videoPath = req.file.path;
+    rooms[roomId].videoUrl = null; // a URL video from before must not ride this file
+    resetRoomForNewVideo(roomId);
 
     // Notify all users in the room that video is ready
     // Add a small delay to ensure file system has flushed the file and it's readable
     setTimeout(() => {
-        io.to(roomId).emit('videoReady');
+        io.to(roomId).emit('videoReady', { by: userId });
     }, 500);
 
     res.json({ success: true, message: 'Video uploaded successfully' });
@@ -249,8 +277,9 @@ io.on('connection', (socket) => {
             rooms[roomId].videoUrl = url;
             // Clear any local path if they switched to URL
             rooms[roomId].videoPath = null;
+            resetRoomForNewVideo(roomId);
 
-            io.to(roomId).emit('videoReady', { url: url });
+            io.to(roomId).emit('videoReady', { url: url, by: userId });
         }
     });
 

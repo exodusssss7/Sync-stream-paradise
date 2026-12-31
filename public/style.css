@@ -869,6 +869,67 @@ body.dark-mode .chat-container h3 {
     display: none !important;
 }
 
+/* ============================================================
+   Next video (added feature)
+   When the video ends the next one comes in from the player.
+   The admin gets a link or a file; a viewer gets the file only
+   (temporary, asked 2026-01-01).
+   ============================================================ */
+
+#nextVideoPanel {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: min(420px, calc(100% - 24px));
+    max-height: calc(100% - 24px);
+    overflow: auto;
+    box-sizing: border-box;
+    background: var(--card-bg);
+    border: var(--border-width) solid var(--border-color);
+    box-shadow: var(--shadow-offset) var(--shadow-offset) 0 var(--shadow-color);
+    padding: 16px;
+    z-index: 30;
+}
+
+#nextVideoPanel h4 {
+    font-family: var(--font-heading);
+    text-transform: uppercase;
+    letter-spacing: -0.5px;
+    font-size: 1rem;
+    margin: 0 0 12px;
+}
+
+.next-video-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.next-video-row input[type="text"] {
+    flex: 1;
+    min-width: 0;
+}
+
+.next-video-row input[type="file"] {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.8rem;
+}
+
+#nextVideoProgressRow {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+
+#nextVideoStatus {
+    margin: 0 0 10px;
+    font-size: 0.85rem;
+}
+
 /* Mobile responsiveness */
 @media (max-width: 768px) {
     .main-content {

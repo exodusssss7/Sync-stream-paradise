@@ -49,6 +49,17 @@ const ccDelayDown = document.getElementById('ccDelayDown');
 const ccDelayUp = document.getElementById('ccDelayUp');
 const ccDelayReset = document.getElementById('ccDelayReset');
 const ccDelayValue = document.getElementById('ccDelayValue');
+const nextVideoPanel = document.getElementById('nextVideoPanel');
+const nextVideoUrlRow = document.getElementById('nextVideoUrlRow');
+const nextVideoUrlInput = document.getElementById('nextVideoUrlInput');
+const nextVideoLoadBtn = document.getElementById('nextVideoLoadBtn');
+const nextVideoUpload = document.getElementById('nextVideoUpload');
+const nextVideoUploadBtn = document.getElementById('nextVideoUploadBtn');
+const nextVideoProgressRow = document.getElementById('nextVideoProgressRow');
+const nextVideoProgress = document.getElementById('nextVideoProgress');
+const nextVideoPercent = document.getElementById('nextVideoPercent');
+const nextVideoStatus = document.getElementById('nextVideoStatus');
+const nextVideoDismiss = document.getElementById('nextVideoDismiss');
 
 // State
 let currentRoomId = null;
@@ -110,8 +121,10 @@ function setupVideoUI(roomData) {
         if (isUserAdmin) {
             // Admin controls events
             syncPlayer.addEventListener('play', () => {
+                hideNextVideoPanel(); // they are watching something again
                 if(!ignoreSyncEvent) emitSync('playing');
             });
+
             syncPlayer.addEventListener('pause', () => {
                 if(!ignoreSyncEvent) emitSync('paused');
             });
@@ -131,6 +144,12 @@ function setupVideoUI(roomData) {
             syncPlayer.controls = false; // Disable default controls
             syncPlayer.style.pointerEvents = 'none'; // Prevent clicking to pause
         }
+        // The film is over: the next one comes in from here, in this room.
+        // A viewer's copy can stop a fraction before the true end, because the
+        // room sync pauses it there, so "paused at the end" counts as finished too.
+        syncPlayer.addEventListener('ended', maybeShowNextVideoPanelAtEnd);
+        syncPlayer.addEventListener('pause', maybeShowNextVideoPanelAtEnd);
+
         isVideoUIInitialized = true;
     }
 
@@ -166,6 +185,11 @@ function loadVideo(startTime = 0, initialStatus = 'paused', externalUrl = null) 
     adminControls.classList.add('hidden');
     waitingMessage.classList.add('hidden');
     playerContainer.classList.remove('hidden');
+
+    // The video changed: the previous film's cues and their delay never carry over,
+    // and the end-of-video panel has done its job.
+    clearSubtitles();
+    hideNextVideoPanel();
 
     if (externalUrl) {
         syncPlayer.src = externalUrl;
@@ -222,16 +246,17 @@ function convertToDirectStreamUrl(url) {
     }
 }
 
-loadUrlBtn.addEventListener('click', () => {
-    let url = videoUrlInput.value.trim();
+// Put a pasted URL in the room and on the admin's own player. Shared by the
+// first-video controls and the end-of-video panel, so both do exactly the same.
+function loadVideoFromUrl(rawUrl) {
+    let url = (rawUrl || '').trim();
     if (!url) {
         alert("Please enter a valid video URL");
-        return;
+        return false;
     }
 
     // Convert the URL to a direct streaming link if it's from GDrive or Dropbox
     url = convertToDirectStreamUrl(url);
-
 
     // Tell the server we are using a URL
     socket.emit('setVideoUrl', { url: url });
@@ -239,24 +264,26 @@ loadUrlBtn.addEventListener('click', () => {
     // Load it locally for the admin
     loadVideo(0, 'paused', url);
     appendMessage('System', 'External video loaded successfully!');
+    return true;
+}
+
+loadUrlBtn.addEventListener('click', () => {
+    loadVideoFromUrl(videoUrlInput.value);
 });
 
-// Handle video upload (Admin only)
-uploadBtn.addEventListener('click', async () => {
-    const file = videoUpload.files[0];
-    if (!file) {
-        uploadStatus.textContent = 'Please select a file first.';
-        return;
-    }
-
+// Send a video file to the room and play it when the server has it.
+// Shared by the first-video controls and the end-of-video panel.
+// ui: { button, progressWrap, bar, percent, status }
+function uploadVideoFile(file, ui) {
     const formData = new FormData();
     formData.append('video', file);
+    formData.append('userId', myUserId); // the server decides who may change the video
 
-    uploadBtn.disabled = true;
-    progressContainer.classList.remove('hidden');
-    uploadProgress.value = 0;
-    uploadPercent.textContent = '0%';
-    uploadStatus.textContent = 'Uploading...';
+    ui.button.disabled = true;
+    ui.progressWrap.classList.remove('hidden');
+    ui.bar.value = 0;
+    ui.percent.textContent = '0%';
+    ui.status.textContent = 'Uploading...';
 
     const xhr = new XMLHttpRequest();
 
@@ -264,8 +291,8 @@ uploadBtn.addEventListener('click', async () => {
     xhr.upload.addEventListener('progress', (e) => {
         if (e.lengthComputable) {
             const percentComplete = Math.round((e.loaded / e.total) * 100);
-            uploadProgress.value = percentComplete;
-            uploadPercent.textContent = percentComplete + '%';
+            ui.bar.value = percentComplete;
+            ui.percent.textContent = percentComplete + '%';
         }
     });
 
@@ -275,39 +302,120 @@ uploadBtn.addEventListener('click', async () => {
             try {
                 const result = JSON.parse(xhr.responseText);
                 if (result.success) {
-                    uploadStatus.textContent = 'Upload complete!';
-                    progressContainer.classList.add('hidden');
+                    ui.status.textContent = 'Upload complete!';
+                    ui.progressWrap.classList.add('hidden');
                     loadVideo();
                 } else {
-                    uploadStatus.textContent = 'Upload failed: ' + (result.error || 'Unknown error');
-                    uploadBtn.disabled = false;
+                    ui.status.textContent = 'Upload failed: ' + (result.error || 'Unknown error');
+                    ui.button.disabled = false;
                 }
             } catch (err) {
-                uploadStatus.textContent = 'Upload failed: Invalid server response';
-                uploadBtn.disabled = false;
+                ui.status.textContent = 'Upload failed: Invalid server response';
+                ui.button.disabled = false;
             }
         } else {
-            uploadStatus.textContent = 'Upload error: Server returned ' + xhr.status;
-            uploadBtn.disabled = false;
+            ui.status.textContent = 'Upload error: Server returned ' + xhr.status;
+            ui.button.disabled = false;
         }
     });
 
     // Handle network errors
     xhr.addEventListener('error', () => {
-        uploadStatus.textContent = 'Upload error: Network failure';
-        uploadBtn.disabled = false;
+        ui.status.textContent = 'Upload error: Network failure';
+        ui.button.disabled = false;
     });
 
     xhr.open('POST', `/upload/${currentRoomId}`, true);
     xhr.send(formData);
+}
+
+// Handle video upload (Admin only)
+uploadBtn.addEventListener('click', async () => {
+    const file = videoUpload.files[0];
+    if (!file) {
+        uploadStatus.textContent = 'Please select a file first.';
+        return;
+    }
+
+    uploadVideoFile(file, {
+        button: uploadBtn,
+        progressWrap: progressContainer,
+        bar: uploadProgress,
+        percent: uploadPercent,
+        status: uploadStatus
+    });
 });
+
+// --- Next video ---
+// When the video ends the next one comes in from here. Everyone already in the
+// room follows it; nobody leaves, no new room code.
+// TEMPORARY (asked 2026-01-01): viewers may bring a video in too, by file upload
+// only. Set this to false and only the admin ever sees the panel.
+const VIEWERS_CAN_UPLOAD = true;
+
+function showNextVideoPanel() {
+    if (!nextVideoPanel) return;
+    if (!isUserAdmin && !VIEWERS_CAN_UPLOAD) return;
+
+    // The admin keeps both ways in; a viewer only ever gets the file picker,
+    // and the server refuses a link from them anyway.
+    if (nextVideoUrlRow) nextVideoUrlRow.classList.toggle('hidden', !isUserAdmin);
+    nextVideoPanel.classList.remove('hidden');
+}
+
+function hideNextVideoPanel() {
+    if (!nextVideoPanel) return;
+    nextVideoPanel.classList.add('hidden');
+}
+
+function maybeShowNextVideoPanelAtEnd() {
+    const duration = syncPlayer.duration;
+    if (!isFinite(duration) || duration <= 0) return;
+    if (syncPlayer.paused && syncPlayer.currentTime >= duration - 0.5) {
+        showNextVideoPanel();
+    }
+}
+
+if (nextVideoLoadBtn) {
+    nextVideoLoadBtn.addEventListener('click', () => {
+        if (loadVideoFromUrl(nextVideoUrlInput.value)) {
+            nextVideoUrlInput.value = '';
+        }
+    });
+}
+
+if (nextVideoUploadBtn) {
+    nextVideoUploadBtn.addEventListener('click', () => {
+        const file = nextVideoUpload && nextVideoUpload.files && nextVideoUpload.files[0];
+        if (!file) {
+            nextVideoStatus.textContent = 'Please select a file first.';
+            return;
+        }
+        nextVideoUpload.value = '';
+
+        uploadVideoFile(file, {
+            button: nextVideoUploadBtn,
+            progressWrap: nextVideoProgressRow,
+            bar: nextVideoProgress,
+            percent: nextVideoPercent,
+            status: nextVideoStatus
+        });
+    });
+}
+
+if (nextVideoDismiss) {
+    nextVideoDismiss.addEventListener('click', () => {
+        hideNextVideoPanel();
+    });
+}
 
 // Socket Events for Video Sync
 socket.on('videoReady', (data) => {
-    if (!isUserAdmin) {
-        appendMessage('System', 'The Admin has provided the video. Video is ready!');
-        loadVideo(0, 'paused', data ? data.url : null);
-    }
+    // The one who brought the video in already loaded it on their own player
+    if (data && data.by && data.by === myUserId) return;
+
+    appendMessage('System', 'A new video is ready!');
+    loadVideo(0, 'paused', data ? data.url : null);
 });
 
 socket.on('syncVideo', ({ time, status }) => {
