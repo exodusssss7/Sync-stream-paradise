@@ -49,6 +49,9 @@ const ccDelayDown = document.getElementById('ccDelayDown');
 const ccDelayUp = document.getElementById('ccDelayUp');
 const ccDelayReset = document.getElementById('ccDelayReset');
 const ccDelayValue = document.getElementById('ccDelayValue');
+const nextVideoDock = document.getElementById('nextVideoDock');
+const nextVideoToggle = document.getElementById('nextVideoToggle');
+const nextVideoToggleLabel = document.getElementById('nextVideoToggleLabel');
 const nextVideoPanel = document.getElementById('nextVideoPanel');
 const nextVideoUrlRow = document.getElementById('nextVideoUrlRow');
 const nextVideoUrlInput = document.getElementById('nextVideoUrlInput');
@@ -59,7 +62,8 @@ const nextVideoProgressRow = document.getElementById('nextVideoProgressRow');
 const nextVideoProgress = document.getElementById('nextVideoProgress');
 const nextVideoPercent = document.getElementById('nextVideoPercent');
 const nextVideoStatus = document.getElementById('nextVideoStatus');
-const nextVideoDismiss = document.getElementById('nextVideoDismiss');
+const nextVideoQueueWrap = document.getElementById('nextVideoQueueWrap');
+const nextVideoQueue = document.getElementById('nextVideoQueue');
 
 // State
 let currentRoomId = null;
@@ -147,8 +151,15 @@ function setupVideoUI(roomData) {
         // The film is over: the next one comes in from here, in this room.
         // A viewer's copy can stop a fraction before the true end, because the
         // room sync pauses it there, so "paused at the end" counts as finished too.
+        syncPlayer.addEventListener('ended', () => {
+            if (currentRoomId) socket.emit('videoEnded');
+        });
         syncPlayer.addEventListener('ended', maybeShowNextVideoPanelAtEnd);
         syncPlayer.addEventListener('pause', maybeShowNextVideoPanelAtEnd);
+
+        // Everyone in the room gets the next-video button once there is a video
+        // to follow up (temporary: see VIEWERS_CAN_UPLOAD)
+        if (roomData && roomData.queue) setRoomQueue(roomData.queue);
 
         isVideoUIInitialized = true;
     }
@@ -190,6 +201,8 @@ function loadVideo(startTime = 0, initialStatus = 'paused', externalUrl = null) 
     // and the end-of-video panel has done its job.
     clearSubtitles();
     hideNextVideoPanel();
+    showNextVideoDock();
+    if (nextVideoStatus) nextVideoStatus.textContent = '';
 
     if (externalUrl) {
         syncPlayer.src = externalUrl;
@@ -252,81 +265,160 @@ function loadVideoFromUrl(rawUrl) {
     let url = (rawUrl || '').trim();
     if (!url) {
         alert("Please enter a valid video URL");
-        return false;
+        return;
     }
 
     // Convert the URL to a direct streaming link if it's from GDrive or Dropbox
     url = convertToDirectStreamUrl(url);
 
-    // Tell the server we are using a URL
-    socket.emit('setVideoUrl', { url: url });
-
-    // Load it locally for the admin
-    loadVideo(0, 'paused', url);
-    appendMessage('System', 'External video loaded successfully!');
-    return true;
+    // The server decides whether this plays now or waits its turn in the queue
+    socket.emit('setVideoUrl', { url: url }, (res) => {
+        if (!res || !res.success) {
+            appendMessage('System', (res && res.error) || 'That link could not be added.');
+            return;
+        }
+        if (res.queued) {
+            appendMessage('System', 'Link added to the queue (position ' + res.position + ').');
+            return;
+        }
+        loadVideo(0, 'paused', url);
+        appendMessage('System', 'External video loaded successfully!');
+    });
 }
 
 loadUrlBtn.addEventListener('click', () => {
     loadVideoFromUrl(videoUrlInput.value);
 });
 
-// Send a video file to the room and play it when the server has it.
-// Shared by the first-video controls and the end-of-video panel.
+// Send a video file to the room. The file goes up in pieces, each retried on
+// its own, so one dropped connection no longer loses a whole film and no single
+// request has to outlive the server's 5-minute limit.
 // ui: { button, progressWrap, bar, percent, status }
-function uploadVideoFile(file, ui) {
-    const formData = new FormData();
-    formData.append('video', file);
-    formData.append('userId', myUserId); // the server decides who may change the video
+const UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
+const UPLOAD_CHUNK_TRIES = 4;
 
+function postJson(url, body) {
+    return fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+    }).then(async (res) => {
+        let data = null;
+        try { data = await res.json(); } catch (e) {}
+        return { status: res.status, ok: res.ok, data: data || {} };
+    });
+}
+
+// One piece, with its own upload progress so the bar moves smoothly.
+function putChunk(url, blob, onProgress) {
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', url, true);
+        xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+        xhr.upload.addEventListener('progress', (e) => {
+            if (e.lengthComputable && onProgress) onProgress(e.loaded, e.total);
+        });
+        xhr.addEventListener('load', () => {
+            let data = null;
+            try { data = JSON.parse(xhr.responseText); } catch (e) {}
+            resolve({ status: xhr.status, ok: xhr.status >= 200 && xhr.status < 300, data: data || {} });
+        });
+        xhr.addEventListener('error', () => reject(new Error('network lost')));
+        xhr.addEventListener('timeout', () => reject(new Error('timed out')));
+        xhr.send(blob);
+    });
+}
+
+async function uploadVideoFile(file, ui) {
     ui.button.disabled = true;
     ui.progressWrap.classList.remove('hidden');
     ui.bar.value = 0;
     ui.percent.textContent = '0%';
-    ui.status.textContent = 'Uploading...';
+    ui.status.textContent = 'Preparing upload...';
 
-    const xhr = new XMLHttpRequest();
-
-    // Listen to the upload progress
-    xhr.upload.addEventListener('progress', (e) => {
-        if (e.lengthComputable) {
-            const percentComplete = Math.round((e.loaded / e.total) * 100);
-            ui.bar.value = percentComplete;
-            ui.percent.textContent = percentComplete + '%';
-        }
-    });
-
-    // Handle completion
-    xhr.addEventListener('load', () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-            try {
-                const result = JSON.parse(xhr.responseText);
-                if (result.success) {
-                    ui.status.textContent = 'Upload complete!';
-                    ui.progressWrap.classList.add('hidden');
-                    loadVideo();
-                } else {
-                    ui.status.textContent = 'Upload failed: ' + (result.error || 'Unknown error');
-                    ui.button.disabled = false;
-                }
-            } catch (err) {
-                ui.status.textContent = 'Upload failed: Invalid server response';
-                ui.button.disabled = false;
-            }
-        } else {
-            ui.status.textContent = 'Upload error: Server returned ' + xhr.status;
-            ui.button.disabled = false;
-        }
-    });
-
-    // Handle network errors
-    xhr.addEventListener('error', () => {
-        ui.status.textContent = 'Upload error: Network failure';
+    const fail = (message) => {
+        ui.status.textContent = message;
         ui.button.disabled = false;
-    });
+    };
 
-    xhr.open('POST', `/upload/${currentRoomId}`, true);
-    xhr.send(formData);
+    try {
+        const init = await postJson(`/upload/${currentRoomId}/init`, {
+            userId: myUserId,
+            name: file.name,
+            size: file.size
+        });
+        if (!init.ok || !init.data.uploadId) {
+            return fail('Upload failed: ' + (init.data.error || ('server returned ' + init.status)));
+        }
+
+        const uploadId = init.data.uploadId;
+        const total = Math.max(1, Math.ceil(file.size / UPLOAD_CHUNK_BYTES));
+
+        for (let index = 0; index < total; index++) {
+            const start = index * UPLOAD_CHUNK_BYTES;
+            const end = Math.min(start + UPLOAD_CHUNK_BYTES, file.size);
+            const blob = file.slice(start, end);
+            const before = start;
+
+            let sent = false;
+            let lastError = '';
+
+            for (let attempt = 1; attempt <= UPLOAD_CHUNK_TRIES && !sent; attempt++) {
+                ui.status.textContent = total > 1
+                    ? `Uploading... piece ${index + 1} of ${total}`
+                    : 'Uploading...';
+
+                try {
+                    const res = await putChunk(
+                        `/upload/${currentRoomId}/chunk?uploadId=${encodeURIComponent(uploadId)}&index=${index}`,
+                        blob,
+                        (loaded) => {
+                            const percent = Math.round(((before + Math.min(loaded, blob.size)) / file.size) * 100);
+                            ui.bar.value = percent;
+                            ui.percent.textContent = percent + '%';
+                        }
+                    );
+                    if (res.ok) { sent = true; break; }
+                    lastError = res.data.error || ('server returned ' + res.status);
+                    // A refusal will not change on a retry
+                    if (res.status === 403 || res.status === 404 || res.status === 413) break;
+                } catch (err) {
+                    lastError = err && err.message ? err.message : 'network lost';
+                }
+
+                if (attempt < UPLOAD_CHUNK_TRIES) {
+                    await new Promise((resolve) => setTimeout(resolve, 800 * attempt));
+                }
+            }
+
+            if (!sent) {
+                return fail(`Upload failed at piece ${index + 1} of ${total}: ${lastError}`);
+            }
+
+            const percent = Math.round((end / file.size) * 100);
+            ui.bar.value = percent;
+            ui.percent.textContent = percent + '%';
+        }
+
+        ui.status.textContent = 'Finishing...';
+        const done = await postJson(`/upload/${currentRoomId}/complete`, { uploadId: uploadId, userId: myUserId });
+        if (!done.ok || !done.data.success) {
+            return fail('Upload failed: ' + (done.data.error || ('server returned ' + done.status)));
+        }
+
+        ui.progressWrap.classList.add('hidden');
+        ui.button.disabled = false;
+
+        if (done.data.queued) {
+            ui.status.textContent = 'Added to the queue. It plays when this video ends.';
+        } else {
+            ui.status.textContent = 'Upload complete.';
+            loadVideo();
+        }
+    } catch (err) {
+        console.error('Upload failed:', err);
+        fail('Upload failed: ' + (err && err.message ? err.message : 'unexpected error'));
+    }
 }
 
 // Handle video upload (Admin only)
@@ -347,40 +439,143 @@ uploadBtn.addEventListener('click', async () => {
 });
 
 // --- Next video ---
-// When the video ends the next one comes in from here. Everyone already in the
-// room follows it; nobody leaves, no new room code.
+// Lives under the player, never on it. A small button while you watch, and it
+// opens into the panel. Everyone in the room gets it; the link row is the
+// host's alone. A video added while one is playing waits in the queue.
 // TEMPORARY (asked 2026-01-01): viewers may bring a video in too, by file upload
-// only. Set this to false and only the admin ever sees the panel.
+// only. Set this to false and only the admin ever gets the panel.
 const VIEWERS_CAN_UPLOAD = true;
 
-function showNextVideoPanel() {
-    if (!nextVideoPanel) return;
-    if (!isUserAdmin && !VIEWERS_CAN_UPLOAD) return;
+let roomQueue = [];
+let nextVideoOpen = false;
 
-    // The admin keeps both ways in; a viewer only ever gets the file picker,
-    // and the server refuses a link from them anyway.
+function canUseNextVideo() {
+    return isUserAdmin || VIEWERS_CAN_UPLOAD;
+}
+
+function showNextVideoDock() {
+    if (!nextVideoDock) return;
+    nextVideoDock.classList.toggle('hidden', !canUseNextVideo());
+}
+
+function setNextVideoOpen(open) {
+    if (!nextVideoPanel || !nextVideoToggle) return;
+    nextVideoOpen = !!open;
+    nextVideoPanel.classList.toggle('collapsed', !nextVideoOpen);
+    nextVideoToggle.setAttribute('aria-expanded', String(nextVideoOpen));
+    nextVideoToggle.classList.toggle('active', nextVideoOpen);
+}
+
+function showNextVideoPanel() {
+    if (!canUseNextVideo()) return;
+    showNextVideoDock();
     if (nextVideoUrlRow) nextVideoUrlRow.classList.toggle('hidden', !isUserAdmin);
-    nextVideoPanel.classList.remove('hidden');
+    setNextVideoOpen(true);
 }
 
 function hideNextVideoPanel() {
-    if (!nextVideoPanel) return;
-    nextVideoPanel.classList.add('hidden');
+    setNextVideoOpen(false);
+}
+
+function shortLabel(text) {
+    const clean = String(text || '').replace(/^https?:\/\//, '');
+    return clean.length > 42 ? clean.slice(0, 39) + '...' : clean;
+}
+
+function renderQueue() {
+    if (!nextVideoQueue || !nextVideoQueueWrap) return;
+
+    nextVideoQueueWrap.classList.toggle('hidden', roomQueue.length === 0);
+    nextVideoQueue.innerHTML = '';
+
+    roomQueue.forEach((item, index) => {
+        const row = document.createElement('li');
+        row.className = 'next-video-queue-item';
+
+        const label = document.createElement('span');
+        label.className = 'next-video-queue-name';
+        label.textContent = item.kind === 'url' ? 'Link: ' + shortLabel(item.name) : shortLabel(item.name);
+        label.title = item.name || '';
+        row.appendChild(label);
+
+        if (item.byName) {
+            const who = document.createElement('span');
+            who.className = 'next-video-queue-by';
+            who.textContent = item.byName;
+            row.appendChild(who);
+        }
+
+        if (isUserAdmin) {
+            // Only the item at the front is the one that would play next
+            if (index === 0) {
+                const play = document.createElement('button');
+                play.type = 'button';
+                play.className = 'btn secondary small next-video-queue-btn';
+                play.textContent = 'Play now';
+                play.addEventListener('click', () => socket.emit('playNext'));
+                row.appendChild(play);
+            }
+
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'btn secondary small next-video-queue-btn';
+            remove.textContent = '✕';
+            remove.title = 'Remove from the queue';
+            remove.setAttribute('aria-label', 'Remove ' + shortLabel(item.name) + ' from the queue');
+            remove.addEventListener('click', () => socket.emit('removeQueueItem', { id: item.id }));
+            row.appendChild(remove);
+        }
+
+        nextVideoQueue.appendChild(row);
+    });
+}
+
+function setRoomQueue(queue) {
+    roomQueue = Array.isArray(queue) ? queue : [];
+    renderQueue();
+
+    if (nextVideoToggleLabel) {
+        nextVideoToggleLabel.textContent = roomQueue.length
+            ? '+ Next video (' + roomQueue.length + ' waiting)'
+            : '+ Next video';
+    }
 }
 
 function maybeShowNextVideoPanelAtEnd() {
     const duration = syncPlayer.duration;
     if (!isFinite(duration) || duration <= 0) return;
     if (syncPlayer.paused && syncPlayer.currentTime >= duration - 0.5) {
+        if (roomQueue.length) return; // the next one is already waiting
         showNextVideoPanel();
+        if (nextVideoStatus) nextVideoStatus.textContent = 'That was the last one. Add the next video here.';
     }
+}
+
+if (nextVideoToggle) {
+    nextVideoToggle.addEventListener('click', () => setNextVideoOpen(!nextVideoOpen));
 }
 
 if (nextVideoLoadBtn) {
     nextVideoLoadBtn.addEventListener('click', () => {
-        if (loadVideoFromUrl(nextVideoUrlInput.value)) {
-            nextVideoUrlInput.value = '';
+        const url = (nextVideoUrlInput.value || '').trim();
+        if (!url) {
+            nextVideoStatus.textContent = 'Please paste a video link first.';
+            return;
         }
+
+        nextVideoLoadBtn.disabled = true;
+        socket.emit('setVideoUrl', { url: convertToDirectStreamUrl(url) }, (res) => {
+            nextVideoLoadBtn.disabled = false;
+            if (!res || !res.success) {
+                nextVideoStatus.textContent = res && res.error ? res.error : 'That link could not be added.';
+                return;
+            }
+            nextVideoUrlInput.value = '';
+            nextVideoStatus.textContent = res.queued
+                ? 'Added to the queue at position ' + res.position + '.'
+                : 'Playing now.';
+            if (!res.queued) loadVideo(0, 'paused', convertToDirectStreamUrl(url));
+        });
     });
 }
 
@@ -388,7 +583,7 @@ if (nextVideoUploadBtn) {
     nextVideoUploadBtn.addEventListener('click', () => {
         const file = nextVideoUpload && nextVideoUpload.files && nextVideoUpload.files[0];
         if (!file) {
-            nextVideoStatus.textContent = 'Please select a file first.';
+            nextVideoStatus.textContent = 'Please choose a file first.';
             return;
         }
         nextVideoUpload.value = '';
@@ -403,12 +598,6 @@ if (nextVideoUploadBtn) {
     });
 }
 
-if (nextVideoDismiss) {
-    nextVideoDismiss.addEventListener('click', () => {
-        hideNextVideoPanel();
-    });
-}
-
 // Socket Events for Video Sync
 socket.on('videoReady', (data) => {
     // The one who brought the video in already loaded it on their own player
@@ -416,6 +605,14 @@ socket.on('videoReady', (data) => {
 
     appendMessage('System', 'A new video is ready!');
     loadVideo(0, 'paused', data ? data.url : null);
+});
+
+socket.on('queueUpdated', (data) => {
+    setRoomQueue(data && data.queue);
+});
+
+socket.on('videoFinished', () => {
+    maybeShowNextVideoPanelAtEnd();
 });
 
 socket.on('syncVideo', ({ time, status }) => {
