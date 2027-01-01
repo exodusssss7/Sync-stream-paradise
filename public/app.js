@@ -1220,7 +1220,8 @@ function speakNext() {
 const SPEECH_MUTED_KEY = 'syncstream_speechMuted';
 const muteBtn = document.getElementById('muteBtn');
 const fsMuteBtn = document.getElementById('fsMuteBtn');
-let speechMuted = localStorage.getItem(SPEECH_MUTED_KEY) === '1';
+// A fresh browser starts muted. Preserve an explicitly saved choice either way.
+let speechMuted = localStorage.getItem(SPEECH_MUTED_KEY) !== '0';
 
 function renderMuteButtons() {
     if (muteBtn) {
